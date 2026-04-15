@@ -48,35 +48,24 @@ class TranscriberEngine:
         self.current_prompt_template = DEFAULT_PROMPT 
 
         # ==========================================
-        # 🚀 智能硬件检测与动态回退逻辑
+        # 🚀 强制纯 CPU 模式 (确保最高兼容性)
         # ==========================================
-        self.signals.status.emit("Status: ⏳ Initializing Engine...")
+        self.signals.status.emit("Status: ⏳ Initializing Engine (CPU Mode)...")
         
         try:
-            # 策略一：先尝试使用 GPU (CUDA + float16)
-            self.model = WhisperModel(MODEL_PATH, device="cuda", compute_type="float16")
-            self.signals.status.emit("Status: 🟢 Ready (GPU Accelerated)")
-            print("Successfully loaded model on GPU.")
+            # 获取电脑的逻辑核心数，并留出一个核心给系统，确保榨干 CPU 性能
+            cpu_cores = os.cpu_count()
+            optimal_threads = max(4, cpu_cores - 1) if cpu_cores else 4
             
-        except Exception as gpu_error:
-            # 如果显卡不支持或驱动太老，捕获错误并无缝切换到 CPU
-            print(f"GPU initialization failed: {gpu_error}. Falling back to CPU...")
-            self.signals.status.emit("Status: ⏳ GPU failed, switching to CPU...")
+            # 彻底摒弃 CUDA，强制使用纯 CPU (int8 + 多线程)
+            self.model = WhisperModel(MODEL_PATH, device="cpu", compute_type="int8", cpu_threads=optimal_threads)
+            self.signals.status.emit(f"Status: 🟢 Ready (CPU Mode, {optimal_threads} Threads)")
+            print(f"Successfully loaded model on CPU with {optimal_threads} threads.")
             
-            try:
-                # 获取电脑的逻辑核心数，并留出一个核心给系统，确保榨干 CPU 性能
-                cpu_cores = os.cpu_count()
-                optimal_threads = max(4, cpu_cores - 1) if cpu_cores else 4
-                
-                # 策略二：退网使用 CPU (int8 + 多线程拉满)
-                self.model = WhisperModel(MODEL_PATH, device="cpu", compute_type="int8", cpu_threads=optimal_threads)
-                self.signals.status.emit(f"Status: 🟢 Ready (CPU Mode, {optimal_threads} Threads)")
-                print(f"Successfully loaded model on CPU with {optimal_threads} threads.")
-                
-            except Exception as cpu_error:
-                self.signals.status.emit(f"Status: ❌ Fatal Error: {cpu_error}")
-                self.model = None
-                print(f"Fatal Error: {cpu_error}")
+        except Exception as cpu_error:
+            self.signals.status.emit(f"Status: ❌ Fatal Error: {cpu_error}")
+            self.model = None
+            print(f"Fatal Error: {cpu_error}")
 
     def set_prompt_template(self, template):
         """更新 Prompt 模板"""
@@ -89,11 +78,11 @@ class TranscriberEngine:
         threading.Thread(target=self._capture_loop, daemon=True).start()
         
         try:
-            # 1. 复制最近文本 (Ctrl+Alt+C)
-            keyboard.add_hotkey('ctrl+alt+c', self.copy_recent_15s)
+            # 1. 复制最近文本 (Alt+Shift+C)  <- 建议连这个也一起改了，保持一致
+            keyboard.add_hotkey('alt+shift+c', self.copy_recent_15s)
             
-            # 2. 自动粘贴 Prompt + Enter (Ctrl+Alt+Q)
-            keyboard.add_hotkey('ctrl+alt+q', self.run_direct_paste, suppress=False)
+            # 2. 自动粘贴 Prompt + Enter (Alt+Shift+Q)
+            keyboard.add_hotkey('alt+shift+q', self.run_direct_paste, suppress=False)
             
         except Exception as e:
             self.signals.status.emit(f"Hotkey Error: {e}")
@@ -101,6 +90,7 @@ class TranscriberEngine:
     def _capture_loop(self):
         try:
             speaker = sc.default_speaker()
+            # include_loopback=True 意味着录取系统发出的声音（如网页面试官的声音）
             mic = sc.get_microphone(id=speaker.id, include_loopback=True)
             
             audio_buffer = []
@@ -114,7 +104,8 @@ class TranscriberEngine:
                     chunk = np.mean(data, axis=1).astype(np.float32) if len(data.shape) > 1 else data.astype(np.float32)
                     audio_buffer.append(chunk)
                     
-                    if np.max(np.abs(chunk)) < 0.01:
+                    # 【关键修改】：将静音阈值从 0.01 降低到 0.005，提高灵敏度
+                    if np.max(np.abs(chunk)) < 0.005:
                         silence_chunks += 1
                     else:
                         silence_chunks = 0 
@@ -124,12 +115,13 @@ class TranscriberEngine:
                     # 逻辑: >1.5s 静音 OR >12s 时长 -> 开始转录
                     if (total_duration > 1.5 and silence_chunks >= 3) or (total_duration > 12.0):
                         full_audio = np.concatenate(audio_buffer)
-                        if np.max(np.abs(full_audio)) > 0.01:
+                        # 这里也要同步降低判定阈值
+                        if np.max(np.abs(full_audio)) > 0.005:
                             self._transcribe_audio(full_audio)
                         audio_buffer = []
                         silence_chunks = 0
         except Exception as e:
-            self.signals.status.emit(f"Audio Error: {str(e)}")
+            self.signals.status.emit(f"❌ Audio Capture Error: {str(e)}")
 
     def _transcribe_audio(self, audio_data):
         try:
@@ -192,7 +184,7 @@ class TranscriberEngine:
             self.signals.status.emit("🚀 Pasting Prompt...")
 
             # 强制释放按键避免组合键冲突
-            keyboard.release('ctrl')
+            keyboard.release('shift')  # 把 ctrl 改成了 shift
             keyboard.release('alt')
             time.sleep(0.2)
             
@@ -258,7 +250,7 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(10, 10, 10, 10)
 
         # Info Label
-        self.info_label = QLabel("Click Input Box -> Press Ctrl+Alt+Q")
+        self.info_label = QLabel("Click Input Box -> Press Alt+Shift+Q")
         self.info_label.setStyleSheet("color: #00ff00; font-weight: bold; background-color: #333; padding: 8px; border-radius: 5px;")
         self.info_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self.info_label)
