@@ -1,0 +1,6 @@
+faster-whisper 
+soundcard 
+keyboard 
+pyperclip 
+PyQt6 
+numpy

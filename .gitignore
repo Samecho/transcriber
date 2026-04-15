@@ -1,0 +1,27 @@
+# Python 缓存
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 虚拟环境
+venv/
+env/
+.env
+
+# PyInstaller 打包产物 (极其重要，绝对不能传这些！)
+build/
+dist/
+*.spec
+
+# IDE 和系统文件
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# 你的程序生成的录音记录文件
+transcript_*.txt
+
+# 避免不小心把下载的模型传上去（如果有的话）
+*.bin
+*.pt
